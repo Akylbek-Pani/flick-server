@@ -12,10 +12,13 @@ const list=()=>[...rooms].map(([name,pass])=>({name,locked:!!pass,count:count(na
 const sendList=()=>{const l=list();for(const c of clients)send(c,{t:'rooms',list:l})};
 function move(c,name){const old=c.room;c.room=name;dirty.add(name);if(old!==null){dirty.add(old);if(old&&!count(old))rooms.delete(old)}}
 function handle(c,m){
+  if(m.t==='ping')return send(c,{t:'pong',ts:m.ts});
+  if(m.t==='hi'){c.uid=String(m.uid);for(const o of clients)if(o!==c&&o.uid===c.uid){clients.delete(o);dirty.add(o.room);o.sock.destroy()}return}
   if(m.t==='p'&&m.d&&typeof m.d==='object'){const p={...c.p};for(const k in m.d){if(m.d[k]===null)delete p[k];else p[k]=m.d[k]}
     if(JSON.stringify(p).length<3000){c.p=p;dirty.add(c.room)}}
   if(m.t==='join'){let name=String(m.room||'').slice(0,24);const pass=String(m.pass||'').slice(0,24),err=e=>send(c,{t:'err',n:m.n,e});
-    if(name&&m.create){const base=name;for(let i=2;rooms.has(name);i++)name=base+' '+i;if(rooms.size>=50)return err('Слишком много комнат');rooms.set(name,pass)}
+    if(name&&m.rejoin){if(!rooms.has(name))rooms.set(name,pass);else if(rooms.get(name)!==pass)return err('Неверный пароль')}
+    else if(name&&m.create){const base=name;for(let i=2;rooms.has(name);i++)name=base+' '+i;if(rooms.size>=50)return err('Слишком много комнат');rooms.set(name,pass)}
     else if(name){if(!rooms.has(name))return err('Комнаты уже нет');if(rooms.get(name)!==pass)return err('Неверный пароль');if(count(name)>=10)return err('Комната заполнена')}
     move(c,name);send(c,{t:'joined',n:m.n,room:name});sendList()}}
 server.on('upgrade',(req,sock)=>{const key=req.headers['sec-websocket-key'];if(!key||clients.size>=200)return sock.destroy();
