@@ -83,7 +83,8 @@ const room=name=>({name,peers:()=>peers,onPeers(f){subs.add(f);f({peers});return
 presence(d){for(const k in d){if(d[k]===null)delete state[k];else state[k]=d[k]}out({t:'p',d});return Promise.resolve()},
 leave(){if(cur===name&&name){cur='';pass='';out({t:'join',room:''})}return Promise.resolve()},
 join(to,pw,create){return new Promise((ok,no)=>{if(!open)return no(Error('Нет связи с сервером'));const n=++seq;wait.set(n,{ok,no,pw});out({t:'join',room:to,pass:pw,create,n});setTimeout(()=>{if(wait.delete(n))no(Error('Сервер не отвечает'))},8000)})}});
-function lost(){open=false;window.netPing=null;peers=[];emit()}
+function lost(){open=false;window.netPing=null;setTimeout(()=>{if(!open){peers=[];emit()}},10000)}
+globalThis.document?.addEventListener?.('visibilitychange',()=>{last=Date.now()});
 function connect(){const s=ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);last=Date.now();
 s.onopen=()=>{if(s!==ws)return;open=true;out({t:'hi',uid});out({t:'p',d:state});if(cur)out({t:'join',room:cur,pass,rejoin:true})};
 s.onclose=()=>{if(s!==ws)return;lost();ws=null;setTimeout(()=>ws||connect(),1000)};
@@ -93,7 +94,7 @@ if(m.t==='pong')window.netPing=Date.now()-m.ts;
 if(m.t==='rooms'){window.netRooms=m.list;window.onRooms?.()}
 if(m.t==='joined'&&!m.n)cur=m.room;
 const w=wait.get(m.n);if(w){wait.delete(m.n);if(m.t==='joined'){cur=m.room;pass=cur?w.pw||'':'';w.ok(room(cur))}else w.no(Error(m.e))}}}
-function watch(){out({t:'ping',ts:Date.now()});if(ws&&Date.now()-last>7000){lost();const old=ws;ws=null;old.close();connect()}}
+function watch(){out({t:'ping',ts:Date.now()});if(ws&&!globalThis.document?.hidden&&Date.now()-last>20000){lost();const old=ws;ws=null;old.close();connect()}}
 connect();setInterval(watch,2000);window.netDrop=()=>ws?.close();window.claude={use:async()=>room('')}})();
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>

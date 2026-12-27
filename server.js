@@ -1,6 +1,6 @@
 // Сервер Flick без зависимостей: отдаёт игру и пересылает данные между игроками
 const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto');
-const clients=new Set(),rooms=new Map(),dirty=new Set();let nextId=1;
+const ghosts=new Map(),clients=new Set(),rooms=new Map(),dirty=new Set();let nextId=1;
 const server=http.createServer((q,r)=>{if(q.url.split('?')[0]!=='/'){r.writeHead(404);return r.end()}
   r.writeHead(200,{'content-type':'text/html; charset=utf-8'});fs.createReadStream(path.join(__dirname,'index.html')).pipe(r)});
 function frame(data,op=1){const b=Buffer.from(data),n=b.length;let h;
@@ -13,7 +13,7 @@ const sendList=()=>{const l=list();for(const c of clients)send(c,{t:'rooms',list
 function move(c,name){const old=c.room;c.room=name;dirty.add(name);if(old!==null){dirty.add(old);if(old&&!count(old))rooms.delete(old)}}
 function handle(c,m){
   if(m.t==='ping')return send(c,{t:'pong',ts:m.ts});
-  if(m.t==='hi'){c.uid=String(m.uid);for(const o of clients)if(o!==c&&o.uid===c.uid){clients.delete(o);dirty.add(o.room);o.sock.destroy()}return}
+  if(m.t==='hi'){c.uid=String(m.uid).slice(0,16);c.id='p'+c.uid;ghosts.delete(c.id);for(const o of clients)if(o!==c&&o.uid===c.uid){clients.delete(o);dirty.add(o.room);o.sock.destroy()}return}
   if(m.t==='p'&&m.d&&typeof m.d==='object'){const p={...c.p};for(const k in m.d){if(m.d[k]===null)delete p[k];else p[k]=m.d[k]}
     if(JSON.stringify(p).length<3000){c.p=p;dirty.add(c.room)}}
   if(m.t==='join'){let name=String(m.room||'').slice(0,24);const pass=String(m.pass||'').slice(0,24),err=e=>send(c,{t:'err',n:m.n,e});
@@ -26,7 +26,7 @@ server.on('upgrade',(req,sock)=>{const key=req.headers['sec-websocket-key'];if(!
   sock.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: '+accept+'\r\n\r\n');
   const c={id:'u'+nextId++,sock,room:null,p:{},seen:Date.now()};clients.add(c);move(c,'');send(c,{t:'rooms',list:list()});
   let buf=Buffer.alloc(0);
-  const drop=()=>{if(!clients.delete(c))return;dirty.add(c.room);if(c.room&&!count(c.room))rooms.delete(c.room);sendList();sock.destroy()};
+  const drop=()=>{if(!clients.delete(c))return;if(c.uid)ghosts.set(c.id,{room:c.room,p:c.p,until:Date.now()+10000});dirty.add(c.room);if(c.room&&!count(c.room))rooms.delete(c.room);sendList();sock.destroy()};
   sock.on('data',d=>{buf=Buffer.concat([buf,d]);c.seen=Date.now();
     while(buf.length>=2){const op=buf[0]&15;let n=buf[1]&127,o=2;if(n===126){if(buf.length<4)return;n=buf.readUInt16BE(2);o=4}
       if(n>8000||n===127||!(buf[1]&128))return drop();if(buf.length<o+4+n)return;
@@ -34,6 +34,7 @@ server.on('upgrade',(req,sock)=>{const key=req.headers['sec-websocket-key'];if(!
       if(op===8)return drop();if(op===9)sock.write(frame(body,10));
       if(op===1){try{handle(c,JSON.parse(body))}catch(e){}}}});
   sock.on('close',drop);sock.on('error',drop)});
-setInterval(()=>{for(const name of dirty){const m=[...clients].filter(c=>c.room===name),peers=m.map(c=>({id:c.id,p:c.p}));for(const c of m)send(c,{t:'peers',you:c.id,peers})}dirty.clear()},50);
+setInterval(()=>{for(const [id,g] of ghosts)if(Date.now()>g.until){ghosts.delete(id);dirty.add(g.room)}},1000);
+setInterval(()=>{for(const name of dirty){const m=[...clients].filter(c=>c.room===name),peers=m.map(c=>({id:c.id,p:c.p}));for(const [id,g] of ghosts)if(g.room===name)peers.push({id,p:g.p});for(const c of m)if(c.sock.writableLength<64000)send(c,{t:'peers',you:c.id,peers})}dirty.clear()},50);
 setInterval(()=>{for(const c of clients){if(Date.now()-c.seen>60000)c.sock.destroy();else c.sock.write(frame('',9))}},20000);
 server.listen(process.env.PORT||3000,()=>console.log('Flick server on',process.env.PORT||3000));
